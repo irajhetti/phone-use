@@ -147,6 +147,49 @@ function act(cmd, args) {
   return null;
 }
 
+const HOST_FILE = path.join(os.homedir(), '.cache', 'phone', 'host');
+
+// Wireless debugging picks a new port each time it is turned on, and mDNS discovery may be off,
+// so find the port by trying every port in Android's dynamic range.
+function scan(host, from = 30000, to = 60999) {
+  const net = require('node:net');
+  const open = [];
+  let next = from;
+  const worker = () => new Promise((resolve) => {
+    const step = () => {
+      if (next > to) return resolve();
+      const port = next++;
+      const s = net.connect({ host, port, timeout: 800 });
+      const done = (ok) => { if (ok) open.push(port); s.destroy(); step(); };
+      s.once('connect', () => done(true)).once('timeout', () => done(false)).once('error', () => done(false));
+    };
+    step();
+  });
+  return Promise.all(Array.from({ length: 600 }, worker)).then(() => open.sort((a, b) => a - b));
+}
+
+async function connect(hostArg) {
+  const host = hostArg || (fs.existsSync(HOST_FILE) && fs.readFileSync(HOST_FILE, 'utf8').trim());
+  if (!host) throw new Error('phone connect <phone-ip> (the IP shown on the Wireless debugging screen)');
+  const devices = () => adb(['devices']);
+  for (const line of devices().split('\n')) {
+    const [serial, state] = line.split('\t');
+    if (serial.startsWith(`${host}:`) && state === 'offline') adb(['disconnect', serial]);
+    if (serial.startsWith(`${host}:`) && state === 'device') return `already connected: ${serial}`;
+  }
+  const ports = await scan(host);
+  for (const port of ports) {
+    try { adb(['connect', `${host}:${port}`]); } catch { continue; }
+    if (devices().includes(`${host}:${port}\tdevice`)) {
+      fs.mkdirSync(path.dirname(HOST_FILE), { recursive: true });
+      fs.writeFileSync(HOST_FILE, host);
+      return `connected: ${host}:${port}`;
+    }
+    try { adb(['disconnect', `${host}:${port}`]); } catch { /* not an adb port */ }
+  }
+  throw new Error(ports.length ? `no adb on ${host} (open ports: ${ports.join(' ')})` : `nothing listening on ${host}: is Wireless debugging on?`);
+}
+
 const HELP = `phone: read and drive the Android phone (adb on PATH; set ANDROID_SERIAL if several devices)
   phone look                 what is on screen: e-numbered elements (btn, sw=on/off, field, text, scroll)
   phone tap <eN|label|x,y>   tap; a label matches exact text first, then contains
@@ -157,12 +200,14 @@ const HELP = `phone: read and drive the Android phone (adb on PATH; set ANDROID_
   phone open <app|package>   e.g. phone open chrome
   phone url <url>            open a link in the default browser/app
   phone shot <file.png>      screenshot
+  phone connect [ip]         find the phone's Wireless debugging port and connect (remembers the ip)
 Every action prints the screen it led to. On Xiaomi, taps/typing also need "USB debugging (Security settings)".`;
 
 function main(argv) {
   const [cmd, ...args] = argv;
   if (!cmd || cmd === 'help' || cmd === '-h' || cmd === '--help') return console.log(HELP);
   if (cmd === 'look') return console.log(look());
+  if (cmd === 'connect') return connect(args[0]).then(console.log);
   if (cmd === 'shot') {
     if (!args[0]) throw new Error('phone shot <file.png>');
     fs.writeFileSync(args[0], adb(['exec-out', 'screencap', '-p'], { encoding: 'buffer' }));
@@ -176,12 +221,12 @@ function main(argv) {
 }
 
 if (require.main === module) {
-  try { main(process.argv.slice(2)); } catch (e) {
+  Promise.resolve().then(() => main(process.argv.slice(2))).catch((e) => {
     const msg = String(e.stderr || e.message || e);
     console.error(/INJECT_EVENTS/.test(msg)
       ? 'input blocked by the phone. On Xiaomi/Redmi/POCO turn on Developer options > "USB debugging (Security settings)"'
       : msg.trim().split('\n').slice(-3).join('\n'));
     process.exit(1);
-  }
+  });
 }
 module.exports = { parse, pick };

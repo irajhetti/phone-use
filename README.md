@@ -60,6 +60,7 @@ account. `phone` tells you when this is the problem.
 | `phone open <app\|package>` | Launch an app, e.g. `phone open chrome` |
 | `phone url <url>` | Open a link in the default browser or app |
 | `phone shot <file.png>` | Save a screenshot |
+| `phone connect [ip]` | Find the Wireless debugging port (it changes every time) and connect. Remembers the IP. |
 
 ## Tell your agent about it
 

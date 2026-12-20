@@ -63,7 +63,7 @@ function parse(xml) {
 }
 
 function dump() {
-  const xml = sh('uiautomator dump /sdcard/.phone-ui.xml >/dev/null 2>&1; cat /sdcard/.phone-ui.xml');
+  const xml = sh('uiautomator dump /data/local/tmp/.phone-ui.xml >/dev/null 2>&1; cat /data/local/tmp/.phone-ui.xml');
   if (!xml.includes('<hierarchy')) throw new Error('could not read the screen (is the phone connected and unlocked? try: phone key wake)');
   const els = parse(xml);
   fs.mkdirSync(path.dirname(STATE), { recursive: true });
@@ -147,6 +147,33 @@ function act(cmd, args) {
   return null;
 }
 
+// The PIN comes from PHONE_PIN_PASSWORD, or that one line of a KEY=value secrets file
+// (CRM_SECRETS_FILE, default ~/.config/crm/secrets.env). It is never printed.
+function readPin() {
+  if (process.env.PHONE_PIN_PASSWORD) return process.env.PHONE_PIN_PASSWORD;
+  const file = process.env.CRM_SECRETS_FILE || path.join(os.homedir(), '.config', 'crm', 'secrets.env');
+  const m = fs.existsSync(file) && fs.readFileSync(file, 'utf8').match(/^PHONE_PIN_PASSWORD=(.*)$/m);
+  return m ? m[1].trim().replace(/^'(.*)'$/, '$1') : '';
+}
+
+const locked = () => /isKeyguardShowing=true/.test(sh('dumpsys window'));
+
+function unlock() {
+  if (!locked()) return 'already unlocked';
+  const pin = readPin();
+  if (!pin) throw new Error('no PIN: set PHONE_PIN_PASSWORD (env or secrets file)');
+  const [w, h] = (sh('wm size').match(/(\d+)x(\d+)\s*$/) || [, 1080, 2400]).slice(1).map(Number);
+  sh('input keyevent KEYCODE_WAKEUP');
+  settle();
+  sh(`input swipe ${w >> 1} ${Math.round(h * 0.85)} ${w >> 1} ${Math.round(h * 0.3)} 250`);
+  settle();
+  // A failed adb command echoes its arguments, so never let this one's error out.
+  try { sh(`input text ${q(pin)}`); sh('input keyevent 66'); } catch { throw new Error('could not type the PIN'); }
+  for (let i = 0; i < 6 && locked(); i++) settle(); // the lock screen takes a moment to go away
+  if (locked()) throw new Error('still locked: wrong PIN, or the lock screen needs something else');
+  return 'unlocked';
+}
+
 const HOST_FILE = path.join(os.homedir(), '.cache', 'phone', 'host');
 
 // Wireless debugging picks a new port each time it is turned on, and mDNS discovery may be off,
@@ -200,6 +227,7 @@ const HELP = `phone: read and drive the Android phone (adb on PATH; set ANDROID_
   phone open <app|package>   e.g. phone open chrome
   phone url <url>            open a link in the default browser/app
   phone shot <file.png>      screenshot
+  phone unlock               wake and unlock with the PIN in PHONE_PIN_PASSWORD (never printed)
   phone connect [ip]         find the phone's Wireless debugging port and connect (remembers the ip)
 Every action prints the screen it led to. On Xiaomi, taps/typing also need "USB debugging (Security settings)".`;
 
@@ -207,6 +235,7 @@ function main(argv) {
   const [cmd, ...args] = argv;
   if (!cmd || cmd === 'help' || cmd === '-h' || cmd === '--help') return console.log(HELP);
   if (cmd === 'look') return console.log(look());
+  if (cmd === 'unlock') return console.log(`${unlock()}\n${look()}`);
   if (cmd === 'connect') return connect(args[0]).then(console.log);
   if (cmd === 'shot') {
     if (!args[0]) throw new Error('phone shot <file.png>');

@@ -9,9 +9,9 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 
-/** Turns Wireless debugging back on at boot and every few minutes after. */
+/** Turns Wireless debugging back on at boot and every minute after. */
 public class Keeper extends BroadcastReceiver {
-    static final long EVERY_MS = 5 * 60 * 1000;
+    static final long EVERY_MS = 60 * 1000; // on a charger, so a 1-minute check costs nothing; Android may stretch it while idle
 
     @Override
     public void onReceive(Context ctx, Intent intent) {

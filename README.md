@@ -60,6 +60,7 @@ account. `phone` tells you when this is the problem.
 | `phone open <app\|package>` | Launch an app, e.g. `phone open chrome` |
 | `phone url <url>` | Open a link in the default browser or app |
 | `phone shot <file.png>` | Save a screenshot |
+| `phone unlock` | Wake the phone and type its PIN from `PHONE_PIN_PASSWORD` (env, or that line of `CRM_SECRETS_FILE`). The PIN is never printed. |
 | `phone connect [ip]` | Find the Wireless debugging port (it changes every time) and connect. Remembers the IP. |
 
 ## Tell your agent about it
@@ -84,7 +85,7 @@ labelled by their text, content description or resource id. It saves their centr
 - `type` handles plain ASCII text only.
 - Screens with little or no text, such as games, video and canvas apps, read poorly. Use
   `phone shot` and tap by `x,y`.
-- It does not unlock the phone. Keep it unlocked while an agent is using it.
+- `phone unlock` types a PIN; it cannot get past a fingerprint-only lock or a pattern.
 - There are no guard rails beyond your agent's own instructions. Use a test phone or an emulator
   for anything you would not do by hand.
 
@@ -100,3 +101,12 @@ npm test
 ## Licence
 
 MIT
+
+## Keep Wireless debugging on: ADB Keeper
+
+Android turns Wireless debugging off at every restart. `keeper/` is a tiny app (no UI, about 50 lines)
+that turns it back on at boot and every minute after. Build with a JDK and the Android SDK
+(`keeper/build.sh`, no Gradle), then `keeper/install.sh` installs it and grants
+`WRITE_SECURE_SETTINGS` over adb. On Xiaomi, also switch it on in Security > Autostart (setting that
+over adb is undone at the next restart). Run `phone connect` on a timer on the computer to pick the
+phone up again; on our Redmi the whole loop takes about 2-3 minutes after a restart.

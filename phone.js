@@ -195,6 +195,38 @@ function scan(host, from = 30000, to = 60999) {
   return Promise.all(Array.from({ length: 600 }, worker)).then(() => open.sort((a, b) => a - b));
 }
 
+const RETRY_FILE = path.join(os.homedir(), '.cache', 'phone', 'retry.json');
+// Minutes to leave a phone alone after this many scans in a row found nothing: 2, 4, 8, then every 10.
+const backoffMin = (misses) => Math.min(2 ** misses, 10);
+const pings = (host) => {
+  try { execFileSync('ping', ['-c', '3', '-i', '0.5', '-W', '2', host], { stdio: 'ignore', timeout: 10000 }); return true; } catch (e) { return e.code === 'ENOENT'; } // no ping here: just scan
+};
+
+// For a timer. A scan opens 31,000 connections (about 5s of CPU), so skip it while the phone is off the network, and
+// space scans out while it is on but not listening. A phone seen off the network is scanned as soon as it is back.
+async function autoConnect(host, { file = RETRY_FILE, now = Date.now(), alive = pings, tryConnect = connect, listed = () => adb(['devices']) } = {}) {
+  if (!host) throw new Error('phone connect --auto <phone-ip>');
+  if (listed().split('\n').some((l) => l.startsWith(`${host}:`) && l.endsWith('\tdevice'))) return `already connected: ${host}`;
+  let all = {};
+  try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* first run */ }
+  const save = (v) => {
+    if (v) all[host] = v; else delete all[host];
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(all));
+  };
+  if (!alive(host)) { save(null); return `${host} is off the network`; }
+  const { misses = 0, next = 0 } = all[host] || {};
+  if (now < next) return `${host} had no adb port, next scan in ${Math.ceil((next - now) / 60000)} min`;
+  try {
+    const r = await tryConnect(host);
+    save(null);
+    return r;
+  } catch (e) {
+    save({ misses: misses + 1, next: now + backoffMin(misses + 1) * 60000 });
+    throw e;
+  }
+}
+
 async function connect(hostArg) {
   const host = hostArg || (fs.existsSync(HOST_FILE) && fs.readFileSync(HOST_FILE, 'utf8').trim());
   if (!host) throw new Error('phone connect <phone-ip> (the IP shown on the Wireless debugging screen)');
@@ -229,6 +261,7 @@ const HELP = `phone: read and drive the Android phone (adb on PATH; set ANDROID_
   phone shot <file.png>      screenshot
   phone unlock               wake and unlock with the PIN in PHONE_PIN_PASSWORD (never printed)
   phone connect [ip]         find the phone's Wireless debugging port and connect (remembers the ip)
+  phone connect --auto <ip>  the same for a timer: no scan while the phone is off the network, fewer while adb is off
 Every action prints the screen it led to. On Xiaomi, taps/typing also need "USB debugging (Security settings)".`;
 
 function main(argv) {
@@ -236,7 +269,7 @@ function main(argv) {
   if (!cmd || cmd === 'help' || cmd === '-h' || cmd === '--help') return console.log(HELP);
   if (cmd === 'look') return console.log(look());
   if (cmd === 'unlock') return console.log(`${unlock()}\n${look()}`);
-  if (cmd === 'connect') return connect(args[0]).then(console.log);
+  if (cmd === 'connect') return (args[0] === '--auto' ? autoConnect(args[1]) : connect(args[0])).then(console.log);
   if (cmd === 'shot') {
     if (!args[0]) throw new Error('phone shot <file.png>');
     fs.writeFileSync(args[0], adb(['exec-out', 'screencap', '-p'], { encoding: 'buffer' }));
@@ -258,4 +291,4 @@ if (require.main === module) {
     process.exit(1);
   });
 }
-module.exports = { parse, pick };
+module.exports = { parse, pick, autoConnect };

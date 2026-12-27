@@ -62,6 +62,7 @@ account. `phone` tells you when this is the problem.
 | `phone shot <file.png>` | Save a screenshot |
 | `phone unlock` | Wake the phone and type its PIN from `PHONE_PIN_PASSWORD` (env, or that line of `CRM_SECRETS_FILE`). The PIN is never printed. |
 | `phone connect [ip]` | Find the Wireless debugging port (it changes every time) and connect. Remembers the IP. |
+| `phone connect --auto <ip>` | The same, for a timer: no scan while the phone is off the network, and fewer scans while adb is off. |
 
 ## Tell your agent about it
 
@@ -108,5 +109,5 @@ Android turns Wireless debugging off at every restart. `keeper/` is a tiny app (
 that turns it back on at boot and every minute after. Build with a JDK and the Android SDK
 (`keeper/build.sh`, no Gradle), then `keeper/install.sh` installs it and grants
 `WRITE_SECURE_SETTINGS` over adb. On Xiaomi, also switch it on in Security > Autostart (setting that
-over adb is undone at the next restart). Run `phone connect` on a timer on the computer to pick the
+over adb is undone at the next restart). Run `phone connect --auto <ip>` on a timer on the computer to pick the
 phone up again; on our Redmi the whole loop takes about 2-3 minutes after a restart.
